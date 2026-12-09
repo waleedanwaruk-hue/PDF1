@@ -4,35 +4,62 @@ name: Build FolioPDF APK
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
+    name: Build Android APK
     runs-on: ubuntu-latest
 
     steps:
+      # 1. Download repository
       - name: Checkout repository
         uses: actions/checkout@v5
 
+      # 2. Install Java
       - name: Set up Java 17
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      
-- name: Set up Android SDK
-  uses: android-actions/setup-android@v4
-  with:
-    accept-android-sdk-licenses: true
-    log-accepted-android-sdk-licenses: false
+      # 3. Install Android SDK and accept licences
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: false
 
-
-      - name: Extract project
+      # 4. Locate and extract Android project
+      - name: Extract FolioPDF project
         run: |
-          unzip -q foliopdf-studio.zip -d source
-          test -f source/gradlew
-          test -f source/app/build.gradle.kts
+          ZIP_FILE=$(find . -maxdepth 1 -type f \
+            -iname 'foliopdf-studio.zip' -print -quit)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: foliopdf-studio.zip not found"
+            ls -la
+            exit 1
+          fi
+
+          mkdir -p source
+          unzip -q "$ZIP_FILE" -d source
+
+          if [ ! -f source/gradlew ]; then
+            echo "ERROR: gradlew not found"
+            find source -maxdepth 4 -type f | head -80
+            exit 1
+          fi
+
+          if [ ! -f source/app/build.gradle.kts ]; then
+            echo "ERROR: Android app Gradle file not found"
+            exit 1
+          fi
+
           chmod +x source/gradlew
 
+      # 5. Generate debug signing key
       - name: Generate debug keystore
         working-directory: source
         run: |
@@ -46,13 +73,32 @@ jobs:
             -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
 
-      - name: Build Android APK
+      # 6. Build APK
+      - name: Build FolioPDF APK
         working-directory: source
-        run: ./gradlew :app:assembleDebug --no-daemon
+        run: |
+          ./gradlew :app:assembleDebug \
+            --no-daemon \
+            --stacktrace
 
-      - name: Upload APK
+      # 7. Verify APK
+      - name: Verify APK
+        run: |
+          APK="source/app/build/outputs/apk/debug/app-debug.apk"
+
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: APK was not generated"
+            find source/app/build/outputs -type f
+            exit 1
+          fi
+
+          ls -lh "$APK"
+
+      # 8. Upload APK
+      - name: Upload FolioPDF APK
         uses: actions/upload-artifact@v6
         with:
           name: FolioPDF-APK
           path: source/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          retention-days: 7
